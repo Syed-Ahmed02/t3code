@@ -5,6 +5,7 @@ import {
   threadGroupPullRequestCount,
   threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   canSnooze,
   hasQueuedTurnStart,
@@ -13,6 +14,7 @@ import {
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
+  resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -101,6 +103,7 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
   waiting: 5,
 };
 const UNREAD_DONE_RANK = 6;
+const BUSY_STATUSES: ReadonlySet<ThreadListStatus> = new Set(["preparing", "working", "waiting"]);
 
 /** The status of the member whose row status is most urgent, or null when none has one. */
 function resolveHeadingStatus(
@@ -318,9 +321,13 @@ export function SidebarThreadGroup(props: {
   const headingStatus = localLastVisitedAtById
     ? resolveHeadingStatus(members, localLastVisitedAtById)
     : null;
-  const status = headingStatus
-    ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
-    : null;
+  const workingMembers = members.filter(isThreadWorking);
+  const allWaiting = workingMembers.every((t) => resolveThreadListStatus(t) === "waiting");
+  // The working count already says a member is busy, so the last slot keeps the group's size.
+  const status =
+    headingStatus && !(workingMembers.length > 0 && BUSY_STATUSES.has(headingStatus.status))
+      ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
+      : null;
   const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -432,6 +439,13 @@ export function SidebarThreadGroup(props: {
             <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
             <span aria-hidden>{pullRequestLabel}</span>
             <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
+          </span>
+        ) : null}
+        {workingMembers.length > 0 ? (
+          <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-info-foreground tabular-nums">
+            <TopStatusIcon icon={allWaiting ? "waiting" : "working"} className="size-3" />
+            <span aria-hidden>{workingMembers.length}</span>
+            <span className="sr-only">{gt`${{ count: workingMembers.length }} working`}</span>
           </span>
         ) : null}
         <span
